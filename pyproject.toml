@@ -9,6 +9,7 @@ dependencies = [
 
 [project.scripts]
 visual-capture = "visual_capture.main:main"
+visual-audit = "visual_capture.audit:main"
 
 [build-system]
 requires = ["hatchling"]

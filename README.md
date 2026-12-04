@@ -2,7 +2,7 @@
 
 Capture and download full-page screenshots of any set of URLs at four viewports. Give it a list of URLs (or paths plus a base URL) and it renders each one in a real Chromium browser, saving one PNG per route and viewport. It has no dependency on Laravel or on any particular framework; route auto-discovery for Laravel is an optional convenience.
 
-The tool captures and downloads images only. It does not score colors, detect overflow, or report visual defects.
+The tool captures and downloads images only. It does not score colors or judge design. It also has a second command, `visual-audit`, that asserts structural layout invariants (footer/header presence, a single `main` landmark, horizontal overflow, unexpected redirects, console/HTTP errors) so layout regressions fail a command instead of needing a human eye.
 
 ## Setup
 
@@ -39,6 +39,34 @@ By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-che
 - **Authenticated pages** — pass `--email` and `--password` together, plus `--login-url`, `--email-selector`, `--password-selector`, `--submit-selector` and `--success-url` if the site is not the Laravel starter kit.
 - **Filtering / sizing** — `--only` and `--skip` take regexes; `--viewports mobile,tablet-portrait,tablet-landscape,desktop` selects a subset (375, 768, 1024 and 1440 px wide).
 - **Custom readiness** — `--ready-js` takes a JS predicate that returns true when the page is ready; by default it waits for `document.readyState === 'complete'` (Laravel auto-discovery uses the Inertia mount predicate instead). Capture also waits for `load` and `document.fonts.ready`, then `--settle-ms` ms (default 800) before the screenshot.
+
+## Structural audit (`visual-audit`)
+
+Instead of pixels, assert the invariants a human would otherwise check by eye. Write a checks file with the selectors that identify your regions and one entry per route:
+
+```json
+{
+  "selectors": { "footer": "footer", "header": "header", "main": "main" },
+  "defaults": { "footer": true, "header": null, "auth": false },
+  "routes": [
+    { "uri": "/", "header": true },
+    { "uri": "/login", "header": false },
+    { "uri": "/dashboard", "header": true, "auth": true }
+  ]
+}
+```
+
+Then run:
+
+```bash
+uv run visual-audit --checks-file ./checks.json --email you@example.com --password secret
+```
+
+For each route and viewport it reports: `footer_count`, `header_count`, `main_landmark` (exactly one), `horizontal_overflow`, `unexpected_redirect`, `console_error`, `resource_status`, `request_failed`, `http_status` and `ready_state`. Routes with `"auth": true` are visited in an authenticated context; public and auth pages are visited as a guest so an authenticated session cannot redirect them away. If a route needs auth and no credentials are given, it is reported as `auth_required` instead of a false pass. Exit code is non-zero when any violation exists, so it can gate CI.
+
+Reports land in `../visual-check-audit/` (`audit.md`, `audit.json`) by default.
+
+Selectors matter: anchor them to the specific regions, not bare tags. Tag selectors like `header` also match section headings, so prefer a marker such as `[data-nav-header]` on your navigation header and `[data-main-footer]` on the shared footer.
 
 ## Why a separate repo
 

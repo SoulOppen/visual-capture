@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from .capture import MOUNT_JS, READY_JS, VIEWPORTS, capture_route, filename_token
+from .capture import MOUNT_JS, READY_JS, VIEWPORTS, capture_route, filename_token, login
 from .routes import Route, list_routes, load_routes_file, resolve_uri, select_routes
 
 TOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -127,11 +127,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("ERROR: pass both --email and --password, or neither", file=sys.stderr)
                 return 2
             if args.email:
-                page.goto(args.base_url + args.login_url, wait_until="domcontentloaded", timeout=args.timeout)
-                page.locator(args.email_selector).fill(args.email)
-                page.locator(args.password_selector).fill(args.password)
-                page.locator(args.submit_selector).click()
-                page.wait_for_url(args.success_url, timeout=args.timeout)
+                login(
+                    page,
+                    base_url=args.base_url,
+                    login_url=args.login_url,
+                    email=args.email,
+                    password=args.password,
+                    email_selector=args.email_selector,
+                    password_selector=args.password_selector,
+                    submit_selector=args.submit_selector,
+                    success_url=args.success_url,
+                    timeout=args.timeout,
+                )
 
             if laravel_mode:
                 values = discover_values(page, args.base_url, args.timeout, ready_js)

@@ -34,6 +34,27 @@ class CaptureResult:
     error: str | None = None
 
 
+def login(
+    page: Page,
+    base_url: str,
+    login_url: str,
+    email: str,
+    password: str,
+    *,
+    email_selector: str = "#email",
+    password_selector: str = "#password",
+    submit_selector: str = "button[type=submit]",
+    success_url: str = "/dashboard",
+    timeout: int = 90_000,
+) -> None:
+    """Log in through the site's own form so authenticated routes can be visited."""
+    page.goto(base_url + login_url, wait_until="domcontentloaded", timeout=timeout)
+    page.locator(email_selector).fill(email)
+    page.locator(password_selector).fill(password)
+    page.locator(submit_selector).click()
+    page.wait_for_load_state("networkidle", timeout=timeout)
+
+
 def capture_route(
     page: Page,
     target: str,
