@@ -49,6 +49,9 @@ class RouteSpec:
     footer: bool
     header: bool | None
     auth: bool = False
+    role: str = "guest"
+    expect_status: int = 200
+    ready_js: str | None = None
 
 
 @dataclass(frozen=True)
@@ -72,8 +75,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="Site origin used for relative routes")
     parser.add_argument("--checks-file", type=Path, required=True, help="JSON file with selectors and per-route expectations")
     parser.add_argument("--output", type=Path, help="Report directory (default: ../visual-check-audit, next to this tool)")
-    parser.add_argument("--email", help="Login email")
-    parser.add_argument("--password", help="Login password")
+    parser.add_argument("--email", help="Login email for the regular (customer) context")
+    parser.add_argument("--password", help="Login password for the regular (customer) context")
+    parser.add_argument("--staff-email", help="Login email for the staff context (routes marked role=staff)")
+    parser.add_argument("--staff-password", help="Login password for the staff context")
     parser.add_argument("--login-url", default="/login", help="Login path (relative to --base-url)")
     parser.add_argument("--email-selector", default="#email", help="CSS selector for the email field")
     parser.add_argument("--password-selector", default="#password", help="CSS selector for the password field")
@@ -111,13 +116,25 @@ def load_checks(path: Path) -> Checks:
         uri = str(item["uri"])
         name = str(item.get("name") or uri.strip("/").replace("/", "__").replace("{", "").replace("}", "") or "root")
         header = item.get("header", defaults["header"])
+        auth = bool(item.get("auth", defaults["auth"]))
+        role = item.get("role")
+        if role is None:
+            role = "staff" if item.get("staff") else ("customer" if auth else "guest")
+        role = str(role)
+        if role in ("auth", "logged-in", "user"):
+            role = "customer"
+        expect_status = int(item.get("expect_status", defaults.get("expect_status", 200)))
+        ready_js = item.get("ready_js") or None
         routes.append(
             RouteSpec(
                 uri=uri,
                 name=name,
                 footer=bool(item.get("footer", defaults["footer"])),
                 header=None if header is None else bool(header),
-                auth=bool(item.get("auth", defaults["auth"])),
+                auth=auth,
+                role=role,
+                expect_status=expect_status,
+                ready_js=str(ready_js) if ready_js else None,
             )
         )
     return Checks(selectors=selectors, routes=routes)
@@ -157,13 +174,24 @@ def audit_route(
 
     def on_console(message) -> None:
         if message.type == "error":
-            console_errors.append(message.text)
+            text = message.text
+            # Chromium reports the document's own non-2xx response as a console
+            # error; an expected status (e.g. 403/404 error page) is not a defect.
+            if spec.expect_status >= 400 and f"status of {spec.expect_status}" in text:
+                return
+            console_errors.append(text)
 
     def on_page_error(error) -> None:
         console_errors.append(str(error))
 
     def on_response(response) -> None:
-        if response.status >= 400 and response.url.startswith("http"):
+        # The document response itself is judged by expect_status; only failing
+        # subresources belong under resource_status.
+        if (
+            response.status >= 400
+            and response.url.startswith("http")
+            and response.request.resource_type != "document"
+        ):
             http_errors.append(f"{response.status} {response.url}")
 
     def on_request_failed(request) -> None:
@@ -189,8 +217,10 @@ def audit_route(
                 page.wait_for_timeout(1000)
 
         status = response.status if response else None
-        if status is None or status >= 400:
-            violations.append(violation("http_status", str(status)))
+        if status != spec.expect_status:
+            violations.append(
+                violation("http_status", f"expected {spec.expect_status}, got {status}")
+            )
 
         final_path = urlparse(page.url).path.rstrip("/") or "/"
         expected_path = spec.uri.split("?")[0].rstrip("/") or "/"
@@ -200,7 +230,7 @@ def audit_route(
             )
 
         try:
-            page.wait_for_function(ready_js, timeout=timeout)
+            page.wait_for_function(spec.ready_js or ready_js, timeout=timeout)
             page.evaluate("() => document.fonts?.ready")
         except PlaywrightError as exc:
             violations.append(violation("ready_state", str(exc)))
@@ -257,7 +287,10 @@ def write_report(path: Path, report: dict) -> None:
     for row in report["results"]:
         detail = "; ".join(f"{v['check']}: {v['detail']}" for v in row["violations"]) or "—"
         result = "FAIL" if row["violations"] else "ok"
-        lines.append(f"| `{row['route']}` | {row['viewport']} | {result} | {detail} |")
+        label = f"`{row['route']}`"
+        if row.get("name"):
+            label += f" ({row['name']})"
+        lines.append(f"| {label} | {row['viewport']} | {result} | {detail} |")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -277,6 +310,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if bool(args.email) != bool(args.password):
         print("ERROR: pass both --email and --password, or neither", file=sys.stderr)
+        return 2
+    if bool(args.staff_email) != bool(args.staff_password):
+        print("ERROR: pass both --staff-email and --staff-password, or neither", file=sys.stderr)
         return 2
 
     routes = select(checks.routes, args.only, args.skip)
@@ -299,44 +335,65 @@ def main(argv: list[str] | None = None) -> int:
             new_page.set_default_navigation_timeout(args.timeout)
             return new_page
 
+        def logged_in_page(email: str, password: str) -> Page:
+            page = make_page()
+            login(
+                page,
+                base_url=args.base_url,
+                login_url=args.login_url,
+                email=email,
+                password=password,
+                email_selector=args.email_selector,
+                password_selector=args.password_selector,
+                submit_selector=args.submit_selector,
+                success_url=args.success_url,
+                timeout=args.timeout,
+            )
+            return page
+
         # Guest context: public pages and auth pages, where an authenticated
         # session would redirect away (e.g. /login -> /dashboard).
         guest_page = make_page()
-        # Authenticated context: created lazily, only when credentials exist.
-        auth_page: Page | None = None
+        # Customer context: routes marked auth/customer (a regular account).
+        customer_page: Page | None = logged_in_page(args.email, args.password) if args.email else None
+        # Staff context: routes marked role=staff. A dedicated staff login is
+        # preferred; a legacy single --email login is reused when provided.
+        staff_page: Page | None = logged_in_page(args.staff_email, args.staff_password) if args.staff_email else None
+        staff_context = staff_page or customer_page
         try:
-            if args.email:
-                auth_page = make_page()
-                login(
-                    auth_page,
-                    base_url=args.base_url,
-                    login_url=args.login_url,
-                    email=args.email,
-                    password=args.password,
-                    email_selector=args.email_selector,
-                    password_selector=args.password_selector,
-                    submit_selector=args.submit_selector,
-                    success_url=args.success_url,
-                    timeout=args.timeout,
-                )
-
             for spec in routes:
                 target = args.base_url + spec.uri
-                if spec.auth and auth_page is None:
+                if spec.role == "staff":
+                    page = staff_context
+                    missing = (None, None) if page is not None else (
+                        "staff_required",
+                        "route needs a staff login but no --staff-email/--staff-password (or --email/--password) was given",
+                    )
+                elif spec.role == "customer":
+                    page = customer_page
+                    missing = (None, None) if page is not None else (
+                        "auth_required",
+                        "route needs login but no --email/--password was given",
+                    )
+                else:
+                    page = guest_page
+                    missing = (None, None)
+
+                if missing[0]:
+                    check, detail = missing
                     for viewport in viewports:
-                        violation = Violation(route=spec.uri, viewport=viewport, check="auth_required", detail="route needs login but no --email/--password was given")
+                        violation = Violation(route=spec.uri, viewport=viewport, check=check, detail=detail)
                         violations.append(violation)
-                        results.append({"route": spec.uri, "viewport": viewport, "violations": [asdict(violation)]})
-                        print(f"{viewport:<16} {target:<48} FAIL auth_required")
+                        results.append({"route": spec.uri, "name": spec.name, "viewport": viewport, "violations": [asdict(violation)]})
+                        print(f"{viewport:<16} {target:<48} FAIL {check}")
                     continue
 
-                page = auth_page if (spec.auth and auth_page is not None) else guest_page
                 for viewport in viewports:
                     found = audit_route(
                         page, target, viewport, spec, checks, args.timeout, ready_js, args.settle_ms
                     )
                     violations.extend(found)
-                    results.append({"route": spec.uri, "viewport": viewport, "violations": [asdict(v) for v in found]})
+                    results.append({"route": spec.uri, "name": spec.name, "viewport": viewport, "violations": [asdict(v) for v in found]})
                     state = "FAIL " + ", ".join(v.check for v in found) if found else "ok"
                     print(f"{viewport:<16} {target:<48} {state}")
         finally:

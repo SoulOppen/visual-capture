@@ -51,7 +51,10 @@ Instead of pixels, assert the invariants a human would otherwise check by eye. W
   "routes": [
     { "uri": "/", "header": true },
     { "uri": "/login", "header": false },
-    { "uri": "/dashboard", "header": true, "auth": true }
+    { "uri": "/dashboard", "header": true, "auth": true },
+    { "uri": "/staff", "header": true, "role": "staff" },
+    { "uri": "/staff", "role": "customer", "header": false, "footer": false, "expect_status": 403, "ready_js": "() => document.readyState === 'complete'" },
+    { "uri": "/does-not-exist", "header": false, "footer": false, "expect_status": 404, "ready_js": "() => document.readyState === 'complete'" }
   ]
 }
 ```
@@ -59,10 +62,17 @@ Instead of pixels, assert the invariants a human would otherwise check by eye. W
 Then run:
 
 ```bash
-uv run visual-audit --checks-file ./checks.json --email you@example.com --password secret
+uv run visual-audit --checks-file ./checks.json --email customer@example.com --password secret --staff-email staff@example.com --staff-password secret
 ```
 
-For each route and viewport it reports: `footer_count`, `header_count`, `main_landmark` (exactly one), `horizontal_overflow`, `unexpected_redirect`, `console_error`, `resource_status`, `request_failed`, `http_status` and `ready_state`. Routes with `"auth": true` are visited in an authenticated context; public and auth pages are visited as a guest so an authenticated session cannot redirect them away. If a route needs auth and no credentials are given, it is reported as `auth_required` instead of a false pass. Exit code is non-zero when any violation exists, so it can gate CI.
+Per-route fields:
+
+- `role`: `guest` (default), `customer` (regular logged-in account) or `staff`. `auth: true` is a legacy alias for `role: customer`.
+- `expect_status`: the HTTP status the document must return (default `200`). Use it to assert a deliberate error page, e.g. `403` or `404`; the document response no longer counts as a `resource_status` failure.
+- `ready_js`: per-route readiness predicate. Blade/error pages that have no `#app` root need `"() => document.readyState === 'complete'"` instead of the Inertia mount predicate.
+- `--email`/`--password` is the customer context; `--staff-email`/`--staff-password` is the staff context. Staff routes fall back to the customer login when no staff credentials are given (single-credential use).
+
+For each route and viewport it reports: `footer_count`, `header_count`, `main_landmark` (exactly one), `horizontal_overflow`, `unexpected_redirect`, `console_error`, `resource_status`, `request_failed`, `http_status` and `ready_state`. Routes with `"auth": true` are visited in the customer context; `"role": "staff"` in the staff context; everything else as a guest so an authenticated session cannot redirect it away. If a route needs a context and its credentials are missing, it is reported as `auth_required` / `staff_required` instead of a false pass. Exit code is non-zero when any violation exists, so it can gate CI.
 
 Reports land in `../visual-check-audit/` (`audit.md`, `audit.json`) by default.
 
