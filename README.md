@@ -31,7 +31,7 @@ Or use a plain text file with one absolute URL per line:
 uv run visual-capture --urls-file ./urls.txt
 ```
 
-By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-check-screenshots/`, a folder next to this tool (one level up, outside both repositories). Override with `--output <dir>` to put them anywhere. Screenshots are grouped into one folder per viewport (`mobile/`, `tablet-portrait/`, `tablet-landscape/`, `desktop/`) and named after the route (`desktop__pricing.png`), so a route and viewport are identifiable from the filename alone. The manifest lists every file downloaded, the HTTP status and any capture failure.
+By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-check-screenshots/`, a folder next to this tool (one level up, outside both repositories). Override with `--output <dir>` to put them anywhere. Everything lands under that **single root folder**, subdivided into one subfolder per view named after the route (for example `services/`, `dashboard/`, `staff__bookings/`); each view folder holds its captures named `<viewport>.png` (or `<viewport>__<scheme>.png` with `--color-scheme both`). The manifest lists every file, the HTTP status, the emulated color scheme and any capture failure.
 
 ## Optional modes
 
@@ -39,6 +39,7 @@ By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-che
 - **Authenticated pages** — pass `--email` and `--password` together, plus `--login-url`, `--email-selector`, `--password-selector`, `--submit-selector` and `--success-url` if the site is not the Laravel starter kit.
 - **Filtering / sizing** — `--only` and `--skip` take regexes; `--viewports mobile,tablet-portrait,tablet-landscape,desktop` selects a subset (375, 768, 1024 and 1440 px wide).
 - **Custom readiness** — `--ready-js` takes a JS predicate that returns true when the page is ready; by default it waits for `document.readyState === 'complete'` (Laravel auto-discovery uses the Inertia mount predicate instead). Capture also waits for `load` and `document.fonts.ready`, then `--settle-ms` ms (default 800) before the screenshot.
+- **Color scheme** — `--color-scheme light|dark|both` emulates `prefers-color-scheme` (default `light`). The Laravel starter kit's theme follows the OS preference, so light-mode captures never show the `dark:` palette. Use `dark` for the dark theme, or `both` to render every route twice into the same view folder as `<viewport>__<scheme>.png`.
 
 ## Structural audit (`visual-audit`)
 

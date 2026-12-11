@@ -58,6 +58,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip", help="Regex: exclude matching route paths")
     parser.add_argument("--timeout", type=int, default=90_000, help="Per-navigation timeout in ms")
     parser.add_argument("--settle-ms", type=int, default=800, help="Wait after load/fonts before screenshot")
+    parser.add_argument(
+        "--color-scheme",
+        choices=["light", "dark", "both"],
+        default="light",
+        help="Emulate prefers-color-scheme for the capture (default: light). "
+        "Use 'both' to render every route in light and dark, one flat folder, "
+        "with the scheme in the filename.",
+    )
     return parser.parse_args(argv)
 
 
@@ -110,51 +118,64 @@ def main(argv: list[str] | None = None) -> int:
     ready_js = args.ready_js or (MOUNT_JS if laravel_mode else READY_JS)
     output = (args.output or DEFAULT_OUTPUT).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    viewport_dirs = {v: output / v for v in viewports}
-    for directory in viewport_dirs.values():
-        directory.mkdir(parents=True, exist_ok=True)
+
+    schemes = ["light", "dark"] if args.color_scheme == "both" else [args.color_scheme]
+
+    if bool(args.email) != bool(args.password):
+        print("ERROR: pass both --email and --password, or neither", file=sys.stderr)
+        return 2
 
     captures: list[dict] = []
     values: dict[str, str] = {}
+    selected: list = []
+    skipped: list = []
+    resolved = False
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport={"width": VIEWPORTS[viewports[0]][0], "height": VIEWPORTS[viewports[0]][1]})
-        page.set_default_navigation_timeout(args.timeout)
-
         try:
-            if bool(args.email) != bool(args.password):
-                print("ERROR: pass both --email and --password, or neither", file=sys.stderr)
-                return 2
-            if args.email:
-                login(
-                    page,
-                    base_url=args.base_url,
-                    login_url=args.login_url,
-                    email=args.email,
-                    password=args.password,
-                    email_selector=args.email_selector,
-                    password_selector=args.password_selector,
-                    submit_selector=args.submit_selector,
-                    success_url=args.success_url,
-                    timeout=args.timeout,
+            for scheme in schemes:
+                page = browser.new_page(
+                    viewport={"width": VIEWPORTS[viewports[0]][0], "height": VIEWPORTS[viewports[0]][1]},
+                    color_scheme=scheme,
                 )
+                page.set_default_navigation_timeout(args.timeout)
+                try:
+                    if args.email:
+                        login(
+                            page,
+                            base_url=args.base_url,
+                            login_url=args.login_url,
+                            email=args.email,
+                            password=args.password,
+                            email_selector=args.email_selector,
+                            password_selector=args.password_selector,
+                            submit_selector=args.submit_selector,
+                            success_url=args.success_url,
+                            timeout=args.timeout,
+                        )
 
-            if laravel_mode:
-                values = discover_values(page, args.base_url, args.timeout, ready_js)
-            selected, skipped = select_routes(routes, values, args.only, args.skip)
+                    if laravel_mode and not values:
+                        values = discover_values(page, args.base_url, args.timeout, ready_js)
+                    if not resolved:
+                        selected, skipped = select_routes(routes, values, args.only, args.skip)
+                        resolved = True
 
-            for route in selected:
-                is_absolute = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", route.uri)
-                target = route.uri if is_absolute else args.base_url + resolve_uri(route, values)
-                for viewport in viewports:
-                    result = capture_route(
-                        page, target, viewport, viewport_dirs[viewport], args.timeout,
-                        ready_js, args.settle_ms, filename_token(route.uri),
-                    )
-                    captures.append(asdict(result))
-                    state = result.error or f"status={result.status or '---'}"
-                    print(f"{viewport:<16} {target:<48} {state}")
+                    for route in selected:
+                        is_absolute = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", route.uri)
+                        target = route.uri if is_absolute else args.base_url + resolve_uri(route, values)
+                        for viewport in viewports:
+                            result = capture_route(
+                                page, target, viewport, output, args.timeout,
+                                ready_js, args.settle_ms,
+                                view=filename_token(route.uri),
+                                scheme=scheme if len(schemes) > 1 else None,
+                            )
+                            captures.append(asdict(result))
+                            state = result.error or f"status={result.status or '---'}"
+                            print(f"{scheme:<6} {viewport:<16} {target:<48} {state}")
+                finally:
+                    page.close()
         finally:
             browser.close()
 
@@ -163,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "base_url": args.base_url,
         "viewports": viewports,
+        "color_schemes": schemes,
         "sample_values": values,
         "routes_rendered": len(selected),
         "routes_skipped": [asdict(s) for s in skipped],

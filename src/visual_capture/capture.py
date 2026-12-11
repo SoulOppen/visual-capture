@@ -63,7 +63,8 @@ def capture_route(
     timeout: int,
     ready_js: str = MOUNT_JS,
     settle_ms: int = 800,
-    label: str | None = None,
+    view: str | None = None,
+    scheme: str | None = None,
 ) -> CaptureResult:
     width, height = VIEWPORTS[viewport_name]
     page.set_viewport_size({"width": width, "height": height})
@@ -101,12 +102,19 @@ def capture_route(
         })"""
     )
 
-    path = output / f"{viewport_name}__{label or filename_token(target)}.png"
+    view_token = view or filename_token(target)
+    directory = output / view_token
+    directory.mkdir(parents=True, exist_ok=True)
+    parts = [viewport_name]
+    if scheme:
+        parts.append(scheme)
+    image = "__".join(parts) + ".png"
+    path = directory / image
     _save_screenshot(page, path)
     return CaptureResult(
         route=target,
         viewport=viewport_name,
-        screenshot=f"{viewport_name}/{path.name}",
+        screenshot=f"{view_token}/{image}",
         status=status,
         title=info.get("title"),
         h1=info.get("h1"),
