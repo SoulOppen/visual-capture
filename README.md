@@ -13,11 +13,13 @@ uv run playwright install chromium
 
 ## Usage in any project
 
-List the pages you want in a JSON file:
+List the pages you want in a JSON file. A route is either a path string or an object with `uri`, an optional `name`, and an optional `expect_status`:
 
 ```json
-["/", "/pricing", {"uri": "/docs", "name": "docs"}]
+["/", "/pricing", {"uri": "/docs", "name": "docs"}, {"uri": "/staff", "expect_status": 403}]
 ```
+
+`expect_status` defaults to `200` and only labels the result: a non-`200` response is recorded as `(expected)` or `(unexpected, expected N)` instead of failing the run.
 
 Then point the tool at it:
 
@@ -31,7 +33,9 @@ Or use a plain text file with one absolute URL per line:
 uv run visual-capture --urls-file ./urls.txt
 ```
 
-By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-check-screenshots/`, a folder next to this tool (one level up, outside both repositories). Override with `--output <dir>` to put them anywhere. Everything lands under that **single root folder**, subdivided into one subfolder per view named after the route (for example `services/`, `dashboard/`, `staff__bookings/`); each view folder holds its captures named `<viewport>.png` (or `<viewport>__<scheme>.png` with `--color-scheme both`). The manifest lists every file, the HTTP status, the emulated color scheme and any capture failure.
+By default the PNGs and the `manifest.md` / `manifest.json` go to `../visual-check-screenshots/`, a folder next to this tool (one level up, outside both repositories). Override with `--output <dir>` to put them anywhere. Everything lands under that **single root folder**, subdivided into one subfolder per view named after the route (for example `services/`, `dashboard/`, `staff__bookings/`); each view folder holds its captures named `<viewport>.png` (or `<viewport>__<scheme>.png` with `--color-scheme both`).
+
+Every selected route appears in the manifest, one row per viewport (and per color scheme), even when its capture fails — the run never drops a route silently. Each row records the route, viewport, color scheme, HTTP status, redirect destination and file. Statuses other than `200` are informational unless declared otherwise with `expect_status`; a navigation or screenshot error sets a non-zero exit code, a status mismatch does not. When the browser lands somewhere other than the requested URL, the manifest keeps the final URL in `redirected_to` and the raw hops in `redirect_chain`, shows them in a **Redirects** section, and repeats any non-`200` responses in a **Non-200 responses** section. Routes that were not attempted (filtered or missing sample values) are listed with their reason under **Skipped routes**.
 
 ## Optional modes
 

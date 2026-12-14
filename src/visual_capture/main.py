@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from .capture import MOUNT_JS, READY_JS, VIEWPORTS, capture_route, filename_token, login
+from .capture import MOUNT_JS, READY_JS, VIEWPORTS, CaptureResult, capture_route, filename_token, login
 from .routes import Route, list_routes, load_routes_file, resolve_uri, select_routes
 
 TOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -165,14 +165,32 @@ def main(argv: list[str] | None = None) -> int:
                         is_absolute = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", route.uri)
                         target = route.uri if is_absolute else args.base_url + resolve_uri(route, values)
                         for viewport in viewports:
-                            result = capture_route(
-                                page, target, viewport, output, args.timeout,
-                                ready_js, args.settle_ms,
-                                view=filename_token(route.uri),
-                                scheme=scheme if len(schemes) > 1 else None,
-                            )
+                            try:
+                                result = capture_route(
+                                    page, target, viewport, output, args.timeout,
+                                    ready_js, args.settle_ms,
+                                    view=filename_token(route.uri),
+                                    scheme=scheme,
+                                    scheme_in_filename=len(schemes) > 1,
+                                    expect_status=route.expect_status,
+                                )
+                            except Exception as exc:  # keep every route in the manifest
+                                result = CaptureResult(
+                                    route=target,
+                                    viewport=viewport,
+                                    screenshot="",
+                                    status=None,
+                                    title=None,
+                                    h1=None,
+                                    scheme=scheme,
+                                    expected_status=route.expect_status,
+                                    status_ok=None,
+                                    error=f"Capture failed: {exc}",
+                                )
                             captures.append(asdict(result))
-                            state = result.error or f"status={result.status or '---'}"
+                            state = result.error or _status_cell(asdict(result))
+                            if result.redirected_to:
+                                state += f" -> {result.redirected_to}"
                             print(f"{scheme:<6} {viewport:<16} {target:<48} {state}")
                 finally:
                     page.close()
@@ -180,7 +198,9 @@ def main(argv: list[str] | None = None) -> int:
             browser.close()
 
     failures = [c for c in captures if c["error"] or not c["screenshot"]]
+    mismatches = [c for c in captures if c["status_ok"] is False]
     manifest = {
+        "manifest_version": 2,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "base_url": args.base_url,
         "viewports": viewports,
@@ -190,14 +210,45 @@ def main(argv: list[str] | None = None) -> int:
         "routes_skipped": [asdict(s) for s in skipped],
         "files_downloaded": len(captures) - len(failures),
         "failures": len(failures),
+        "status_mismatches": len(mismatches),
         "captures": captures,
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     write_manifest_markdown(output / "manifest.md", manifest)
 
     print(f"\nManifest: {output / 'manifest.md'}")
-    print(f"Downloaded: {manifest['files_downloaded']} PNGs · Failed: {manifest['failures']}")
+    print(
+        f"Downloaded: {manifest['files_downloaded']} PNGs · Failed: {manifest['failures']}"
+        f" · Status mismatches: {manifest['status_mismatches']}"
+    )
     return 1 if failures else 0
+
+
+def _status_cell(capture: dict) -> str:
+    """Status text that states whether a non-200 code was expected for this route."""
+    if capture.get("error"):
+        return capture["error"]
+    status = capture.get("status")
+    if status is None:
+        return "—"
+    expected = capture.get("expected_status", 200)
+    if status == expected:
+        return str(status) if status == 200 else f"{status} (expected)"
+    return f"{status} (unexpected, expected {expected})"
+
+
+def _table_cell(value: str) -> str:
+    """Keep one markdown table cell on one row and safe against pipes/newlines."""
+    return " ".join(value.split()).replace("|", "\\|")
+
+
+def _redirect_cell(capture: dict) -> str:
+    location = capture.get("redirected_to")
+    if not location:
+        return "—"
+    chain = capture.get("redirect_chain") or []
+    target = f"`{location}`"
+    return f"{' → '.join(chain)} → {target}" if chain else target
 
 
 def write_manifest_markdown(path: Path, manifest: dict) -> None:
@@ -205,14 +256,37 @@ def write_manifest_markdown(path: Path, manifest: dict) -> None:
         "# Screenshot download manifest",
         "",
         f"Generated: {manifest['generated_at']} · Base: {manifest['base_url']}",
+        f"Routes: {manifest['routes_rendered']} · Files: {manifest['files_downloaded']}"
+        f" · Failures: {manifest['failures']} · Status mismatches: {manifest.get('status_mismatches', 0)}",
         "",
-        "| Route | Viewport | Status | File |",
-        "| --- | --- | --- | --- |",
+        "| Route | Viewport | Scheme | Status | Redirect | File |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for c in manifest["captures"]:
         file = f"`{c['screenshot']}`" if c["screenshot"] else "—"
-        status = c["error"] or str(c["status"])
-        lines.append(f"| `{c['route']}` | {c['viewport']} | {status} | {file} |")
+        lines.append(
+            f"| `{c['route']}` | {c['viewport']} | {c.get('scheme') or '—'}"
+            f" | {_table_cell(_status_cell(c))} | {_table_cell(_redirect_cell(c))} | {file} |"
+        )
+
+    redirected = [c for c in manifest["captures"] if c.get("redirected_to")]
+    if redirected:
+        lines += ["", "## Redirects", ""]
+        lines += [
+            f"- `{c['route']}` ({c['viewport']}, {c.get('scheme') or '—'})"
+            f" → `{c['redirected_to']}`"
+            for c in redirected
+        ]
+
+    non_200 = [
+        c for c in manifest["captures"]
+        if not c.get("error") and c.get("status") is not None
+        and (c["status"] != 200 or c.get("expected_status", 200) != 200)
+    ]
+    if non_200:
+        lines += ["", "## Non-200 responses", ""]
+        lines += [f"- `{c['route']}` ({c['viewport']}): {_status_cell(c)}" for c in non_200]
+
     if manifest["routes_skipped"]:
         lines += ["", "## Skipped routes", ""]
         lines += [f"- `{s['uri']}` — {s['reason']}" for s in manifest["routes_skipped"]]

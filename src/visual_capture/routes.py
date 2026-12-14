@@ -28,6 +28,7 @@ SKIP_PREFIXES = (
 class Route:
     uri: str
     name: str
+    expect_status: int = 200
 
     @property
     def is_page(self) -> bool:
@@ -80,13 +81,14 @@ def load_routes_file(path: Path) -> list[Route]:
     routes: list[Route] = []
     for entry in entries:
         if isinstance(entry, str):
-            uri, name = entry, entry
+            uri, name, expect_status = entry, entry, 200
         elif isinstance(entry, dict):
             uri = str(entry.get("uri") or entry.get("path") or "")
             name = str(entry.get("name") or uri)
+            expect_status = int(entry.get("expect_status", 200))
         else:
             raise RuntimeError(f"Unsupported route entry in {path}: {entry!r}")
-        routes.append(Route(uri=uri.strip("/") or "/", name=name))
+        routes.append(Route(uri=uri.strip("/") or "/", name=name, expect_status=expect_status))
     return sorted(routes, key=lambda r: r.uri)
 
 

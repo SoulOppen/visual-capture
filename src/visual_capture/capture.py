@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
@@ -31,7 +31,18 @@ class CaptureResult:
     status: int | None
     title: str | None
     h1: str | None
+    scheme: str | None = None
+    expected_status: int = 200
+    status_ok: bool | None = None
+    final_url: str | None = None
+    redirected_to: str | None = None
+    redirect_chain: list[str] = field(default_factory=list)
     error: str | None = None
+
+
+def _same_location(left: str, right: str) -> bool:
+    """Compare two URLs ignoring a trailing slash so `/x` and `/x/` are equal."""
+    return left.rstrip("/") == right.rstrip("/")
 
 
 def login(
@@ -65,27 +76,45 @@ def capture_route(
     settle_ms: int = 800,
     view: str | None = None,
     scheme: str | None = None,
+    scheme_in_filename: bool = False,
+    expect_status: int = 200,
 ) -> CaptureResult:
     width, height = VIEWPORTS[viewport_name]
     page.set_viewport_size({"width": width, "height": height})
 
+    redirects: list[str] = []
+
+    def on_response(response) -> None:
+        # Only main-document hops belong to this route; subresource redirects are noise.
+        if 300 <= response.status < 400 and response.request.resource_type == "document":
+            location = response.headers.get("location", "")
+            redirects.append(f"{response.status} {location}".strip())
+
+    page.on("response", on_response)
     response = None
-    for attempt in range(2):
-        try:
-            response = page.goto(target, wait_until="load", timeout=timeout)
-            break
-        except PlaywrightError as exc:
-            if attempt:
-                return CaptureResult(
-                    route=target,
-                    viewport=viewport_name,
-                    screenshot="",
-                    status=None,
-                    title=None,
-                    h1=None,
-                    error=f"Navigation failed: {exc}",
-                )
-            page.wait_for_timeout(1000)
+    try:
+        for attempt in range(2):
+            redirects.clear()
+            try:
+                response = page.goto(target, wait_until="load", timeout=timeout)
+                break
+            except PlaywrightError as exc:
+                if attempt:
+                    return CaptureResult(
+                        route=target,
+                        viewport=viewport_name,
+                        screenshot="",
+                        status=None,
+                        title=None,
+                        h1=None,
+                        scheme=scheme,
+                        expected_status=expect_status,
+                        status_ok=None,
+                        error=f"Navigation failed: {exc}",
+                    )
+                page.wait_for_timeout(1000)
+    finally:
+        page.remove_listener("response", on_response)
 
     status = response.status if response else None
     error = None
@@ -106,11 +135,14 @@ def capture_route(
     directory = output / view_token
     directory.mkdir(parents=True, exist_ok=True)
     parts = [viewport_name]
-    if scheme:
+    if scheme and scheme_in_filename:
         parts.append(scheme)
     image = "__".join(parts) + ".png"
     path = directory / image
     _save_screenshot(page, path)
+
+    final_url = page.url
+    redirected_to = None if _same_location(final_url, target) else final_url
     return CaptureResult(
         route=target,
         viewport=viewport_name,
@@ -118,6 +150,12 @@ def capture_route(
         status=status,
         title=info.get("title"),
         h1=info.get("h1"),
+        scheme=scheme,
+        expected_status=expect_status,
+        status_ok=None if status is None else status == expect_status,
+        final_url=final_url,
+        redirected_to=redirected_to,
+        redirect_chain=redirects.copy(),
         error=error,
     )
 
