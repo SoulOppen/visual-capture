@@ -34,6 +34,7 @@ class CaptureResult:
     scheme: str | None = None
     expected_status: int = 200
     status_ok: bool | None = None
+    mark: str | None = None
     final_url: str | None = None
     redirected_to: str | None = None
     redirect_chain: list[str] = field(default_factory=list)
@@ -78,6 +79,7 @@ def capture_route(
     scheme: str | None = None,
     scheme_in_filename: bool = False,
     expect_status: int = 200,
+    mark: str | None = None,
 ) -> CaptureResult:
     width, height = VIEWPORTS[viewport_name]
     page.set_viewport_size({"width": width, "height": height})
@@ -110,6 +112,7 @@ def capture_route(
                         scheme=scheme,
                         expected_status=expect_status,
                         status_ok=None,
+                        mark=mark,
                         error=f"Navigation failed: {exc}",
                     )
                 page.wait_for_timeout(1000)
@@ -153,6 +156,7 @@ def capture_route(
         scheme=scheme,
         expected_status=expect_status,
         status_ok=None if status is None else status == expect_status,
+        mark=mark,
         final_url=final_url,
         redirected_to=redirected_to,
         redirect_chain=redirects.copy(),

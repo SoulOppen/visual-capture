@@ -19,7 +19,15 @@ List the pages you want in a JSON file. A route is either a path string or an ob
 ["/", "/pricing", {"uri": "/docs", "name": "docs"}, {"uri": "/staff", "expect_status": 403}]
 ```
 
-`expect_status` defaults to `200` and only labels the result: a non-`200` response is recorded as `(expected)` or `(unexpected, expected N)` instead of failing the run.
+`expect_status` defaults to `200` and only labels the result: a non-`200` response is recorded as `(expected)` or `(unexpected, expected N)` instead of failing the run. Two more optional keys help intentional probes: `mark` is a free-text label shown in the manifest's **Mark** column and repeated under **Intentional probes**, and `view` overrides the screenshot folder so a probe never overwrites a real capture.
+
+```json
+[
+  "/",
+  {"uri": "/staff", "expect_status": 403, "mark": "customer hits staff route", "view": "probe-staff-403"},
+  {"uri": "/does-not-exist", "expect_status": 404, "mark": "intentional 404", "view": "probe-404"}
+]
+```
 
 Then point the tool at it:
 

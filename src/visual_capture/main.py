@@ -169,10 +169,11 @@ def main(argv: list[str] | None = None) -> int:
                                 result = capture_route(
                                     page, target, viewport, output, args.timeout,
                                     ready_js, args.settle_ms,
-                                    view=filename_token(route.uri),
+                                    view=route.view or filename_token(route.uri),
                                     scheme=scheme,
                                     scheme_in_filename=len(schemes) > 1,
                                     expect_status=route.expect_status,
+                                    mark=route.mark,
                                 )
                             except Exception as exc:  # keep every route in the manifest
                                 result = CaptureResult(
@@ -185,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
                                     scheme=scheme,
                                     expected_status=route.expect_status,
                                     status_ok=None,
+                                    mark=route.mark,
                                     error=f"Capture failed: {exc}",
                                 )
                             captures.append(asdict(result))
@@ -259,14 +261,16 @@ def write_manifest_markdown(path: Path, manifest: dict) -> None:
         f"Routes: {manifest['routes_rendered']} · Files: {manifest['files_downloaded']}"
         f" · Failures: {manifest['failures']} · Status mismatches: {manifest.get('status_mismatches', 0)}",
         "",
-        "| Route | Viewport | Scheme | Status | Redirect | File |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Route | Viewport | Scheme | Status | Mark | Redirect | File |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for c in manifest["captures"]:
         file = f"`{c['screenshot']}`" if c["screenshot"] else "—"
+        mark = c.get("mark") or "—"
         lines.append(
             f"| `{c['route']}` | {c['viewport']} | {c.get('scheme') or '—'}"
-            f" | {_table_cell(_status_cell(c))} | {_table_cell(_redirect_cell(c))} | {file} |"
+            f" | {_table_cell(_status_cell(c))} | {_table_cell(mark)}"
+            f" | {_table_cell(_redirect_cell(c))} | {file} |"
         )
 
     redirected = [c for c in manifest["captures"] if c.get("redirected_to")]
@@ -286,6 +290,15 @@ def write_manifest_markdown(path: Path, manifest: dict) -> None:
     if non_200:
         lines += ["", "## Non-200 responses", ""]
         lines += [f"- `{c['route']}` ({c['viewport']}): {_status_cell(c)}" for c in non_200]
+
+    marked = [c for c in manifest["captures"] if c.get("mark")]
+    if marked:
+        lines += ["", "## Intentional probes", ""]
+        lines += [
+            f"- `{c['mark']}` — `{c['route']}` ({c['viewport']}, {c.get('scheme') or '—'}):"
+            f" {_status_cell(c)}"
+            for c in marked
+        ]
 
     if manifest["routes_skipped"]:
         lines += ["", "## Skipped routes", ""]

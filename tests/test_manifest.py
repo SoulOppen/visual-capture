@@ -108,6 +108,24 @@ class ManifestMarkdownTest(unittest.TestCase):
         self.assertIn("bookings/{booking}/cancel", text)
         self.assertIn("no sample value for booking", text)
 
+    def test_marked_probe_is_flagged_in_row_and_section(self) -> None:
+        data = manifest(
+            [
+                capture(
+                    route=f"{BASE}/does-not-exist",
+                    status=404,
+                    expected_status=404,
+                    status_ok=True,
+                    mark="intentional 404",
+                )
+            ]
+        )
+        text = render(data)
+        row = next(line for line in text.splitlines() if line.startswith(f"| `{BASE}/does-not-exist`"))
+        self.assertIn("intentional 404", row)
+        self.assertIn("## Intentional probes", text)
+        self.assertIn("`intentional 404`", text)
+
     def test_multiline_error_stays_in_one_table_row(self) -> None:
         data = manifest(
             [
@@ -124,7 +142,7 @@ class ManifestMarkdownTest(unittest.TestCase):
         rows = [line for line in text.splitlines() if line.startswith(f"| `{BASE}/x`")]
         self.assertEqual(len(rows), 1)
         self.assertIn("Navigation failed: timeout", rows[0])
-        self.assertEqual(rows[0].count(" | "), 5)
+        self.assertEqual(rows[0].count(" | "), 6)
 
 
 class RoutesFileTest(unittest.TestCase):
@@ -141,6 +159,18 @@ class RoutesFileTest(unittest.TestCase):
         self.assertEqual(routes["/"].expect_status, 200)
         self.assertEqual(routes["staff"].expect_status, 403)
         self.assertEqual(routes["dashboard"].expect_status, 200)
+
+    def test_mark_and_view_are_read_from_routes_file(self) -> None:
+        entries = [
+            {"uri": "/does-not-exist", "expect_status": 404, "mark": "intentional 404",
+             "view": "probe-404"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routes.json"
+            path.write_text(json.dumps(entries), encoding="utf-8")
+            (route,) = load_routes_file(path)
+        self.assertEqual(route.mark, "intentional 404")
+        self.assertEqual(route.view, "probe-404")
 
 
 if __name__ == "__main__":
