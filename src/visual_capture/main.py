@@ -142,18 +142,22 @@ def main(argv: list[str] | None = None) -> int:
                 page.set_default_navigation_timeout(args.timeout)
                 try:
                     if args.email:
-                        login(
-                            page,
-                            base_url=args.base_url,
-                            login_url=args.login_url,
-                            email=args.email,
-                            password=args.password,
-                            email_selector=args.email_selector,
-                            password_selector=args.password_selector,
-                            submit_selector=args.submit_selector,
-                            success_url=args.success_url,
-                            timeout=args.timeout,
-                        )
+                        try:
+                            login(
+                                page,
+                                base_url=args.base_url,
+                                login_url=args.login_url,
+                                email=args.email,
+                                password=args.password,
+                                email_selector=args.email_selector,
+                                password_selector=args.password_selector,
+                                submit_selector=args.submit_selector,
+                                success_url=args.success_url,
+                                timeout=args.timeout,
+                            )
+                        except RuntimeError as exc:
+                            print(f"ERROR: {exc}", file=sys.stderr)
+                            return 2
 
                     if laravel_mode and not values:
                         values = discover_values(page, args.base_url, args.timeout, ready_js)
